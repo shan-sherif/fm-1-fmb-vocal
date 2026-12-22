@@ -43,6 +43,7 @@ it also shapes the voice:
 | Aftertouch (channel or polyphonic) | Deepens the vibrato while a note is held, up to 50 cents more, as pressing harder on the FM-1's keys does |
 | Mod wheel (CC1) | Adds breath: from the Breathy knob's setting (wheel down) up to fully breathy (wheel up) |
 | Pitch bend | Bends the pitch up to ±2 semitones |
+| Clock (from 0.5.0) | On the Bestiary page, sets the tempo the robot's SYNC follows ([the robot](#the-robot)) |
 
 In the beatbox (SEQ) MIDI notes play the pads of the keys they fall on; in the Bestiary (LFO) they play the creature's
 pitch, and pitch bend bends it.
@@ -186,7 +187,8 @@ next). Each phrase is sung on its own breath.
   octave whatever the body.
 - **K1** tempo (×0.5 to ×1.5), **K2** key (±12 semitones), **K3** vibrato (cents), **K4** the word slot.
 - **ALGORITHM** chooses the body: each sings the tune in its own octave (the male an octave down). The voice preset's
-  sound (breathy, pressed, bright...) carries over.
+  sound (breathy, pressed, bright...) carries over. From 0.5.0 it turns on past BLENDED to the Bestiary's creatures,
+  which play the tune in their own voice, as on MELODY ([below](#melody)): the robot wubs it, Squidlad babbles it.
 - **SAVE** keeps the tune, tempo, key and vibrato. **ENV** or **HOME** leaves.
 
 The screen shows the head singing, the syllable sounding, and the phrase's melody: each note a bar at its pitch, as
@@ -253,7 +255,7 @@ sung (the words start again to finish its last time); with no words it sings "la
   (below).
 - **SAVE** keeps the melodies.
 
-**A creature plays it** (from 0.4.0). On the MELODY page, **ALGORITHM** turns through one list: the voice's bodies,
+**A creature plays it** (from 0.4.0; on SING too from 0.5.0). On the MELODY page, **ALGORITHM** turns through one list: the voice's bodies,
 **MALE**, **FEMALE**, **CHILD** and **BLENDED**, then the Bestiary's creatures in its order: the **robot**,
 **Squidlad**, the **cat**, the **songbird**, the **seal**, the **alligator** and the **elephant**. Past BLENDED the melody is played by the creature in
 its own voice, its pitch following the notes (shifted by whole octaves into its range) and no words: the robot wubs
@@ -305,8 +307,8 @@ melody once through as written.
 - **K4 SOUND** chooses how the creature plays a note: **HELD** (its voice held for the note's length, a tie held, a
   rest silent) or one of its **calls** (a MEOW, a TRILL, a TRUMPET...) started on each note at its pitch. Each
   creature keeps its own; SAVE keeps them.
-- **ALGORITHM** changes the creature without leaving the page (on MELODY, down past the robot, the voice sings it
-  again); **HOME** goes back to the Bestiary page (SEQ too, from MELODY).
+- **ALGORITHM** changes the creature without leaving the page (down past the robot, the voice sings it again: on
+  SING from 0.5.0, on MELODY from 0.4.0); **HOME** goes back to the Bestiary page (SEQ too, from MELODY).
 - Everything else is as on those pages: PRESET the tune or melody, K1 the tempo, K2 the key; on MELODY, EDIT, the
   keys and K3 write the steps (the keys play the creature while it is stopped). SING has no vibrato here.
 
@@ -331,11 +333,19 @@ growl (a subharmonic an octave down, chaos in the voice box and a little fizz). 
 | Page | K1 | K2 | K3 | K4 |
 | --- | --- | --- | --- | --- |
 | 1 WOBBLE | Wobble (the LFO's rate, Hz) | Depth (how far it swings from Mouth toward the whole sweep) | Grit (the growl) | Buzz (the voice box's harshness) |
-| 2 TUBE | Mouth (the vowel it rests on: "oo" ← → "aa") | Breath (the pressure, cmH₂O) | | |
+| 2 TUBE | Mouth (the vowel it rests on: "oo" ← → "aa") | Breath (the pressure, cmH₂O) | Sync (the wobble in time: FREE, 1/2 … 1/32) | |
 
 Its calls: WUB (two seconds of the wobble the knobs set), YOI (a gritty growl, the mouth swept open and shut by hand),
 LASER (a zap diving from high to low), RISER (rising, the wobble faster and grittier as it goes), DROP (a dive into a
 slow, deep wub). On the SING and MELODY pages its SOUND HELD wubs each note.
+
+**SYNC** (from 0.5.0) locks the wobble to the tempo on SING and MELODY: **1/4** one wobble a beat, **1/8** two (where
+it starts), **1/16** four, **1/32** eight, **1/2** one every two beats, and the triplets **1/4T**, **1/8T**, **1/16T**.
+Each note still wubs in from "oo", so the wobble falls on the grid, and a new TEMPO, tune or melody reaches it at
+once. The SING and MELODY pages show SYNC beside SOUND. On the Bestiary page, SYNC follows **MIDI clock** when a DAW or
+a drum machine sends it (the page shows CLOCK, its tempo and SYNC); without clock, and on **FREE**, the robot uses
+WOBBLE's rate. On SING and MELODY the page's tempo rules, as the notes follow it. (A robot saved by 0.4.0 starts on
+FREE.)
 
 ![The robot: 131 Hz held, its bellows, voice box and tube, the mouth as open as the wobble's vowel, the call WUB chosen, page 1's settings](img/robot.png "LFO, then ALGORITHM: the robot")
 

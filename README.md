@@ -85,14 +85,15 @@ squid that babbles) and a cat's, a songbird's, a seal's, an alligator's and an e
   slots.
 - **Tunes** (ENV): CHIMERA's Sing mode. The FM-1 sings a word slot by itself on one of its six tunes (Dreamy, Joyful,
   Somber, Playful, Gentle, Twinkle), the words fitted to the tune's phrases as CHIMERA fits them, with tempo, key and
-  vibrato.
+  vibrato. From 0.5.0 ALGORITHM there turns on past the bodies to the creatures, which play the tune in their own
+  voice, as on MELODY.
 - **Beatbox** (SEQ): CHIMERA's ten drum sounds on the keys, each one the simulated mouth making it as a beatboxer
   does (an ejective kick, clicks, an inward snare, a hummed bass), its seven beats, and a 16-step sequencer you can
   write on the FM-1, through CHIMERA's close-mic sound.
 - **Melody** (SEQ twice: the beatbox, then MELODY; SEQ switches between them, HOME back to the words): your own melody, 32 steps of notes, rests and ties written with
   the keys, which the voice sings the word slot on, a syllable a note; four melodies, tempo and key, kept by SAVE. From 0.4.0
   ALGORITHM there turns on past the bodies to the creatures, which play the melody in their own voice (the robot
-  wubs it). SING (ENV)
+  wubs it, from 0.5.0 its wobble in time: SYNC 1/2 … 1/32, triplets too). SING (ENV)
   sings them too, after its six tunes.
 - **Bestiary** (LFO, ALGORITHM choosing the creature, FMB Vocal's own first): its **robot** (from 0.3.0,
   `app/dsp/robot.h`: a dubstep voice, a harsh voice box under a tube an LFO swings from "oo" to "aa"; wub, yoi, laser,
@@ -106,7 +107,8 @@ squid that babbles) and a cat's, a songbird's, a seal's, an alligator's and an e
   their voice held or one of their calls (K4 SOUND). LFO again returns to the human voice.
 - **MIDI in** plays the voice as the keys do, and lights the keys its notes fall on. From a MIDI controller,
   aftertouch deepens the vibrato (as pressing harder on a key does), the **mod wheel** (CC1) adds breath, and
-  **pitch bend** bends ±2 semitones ([the manual](app/docs/MANUAL.md#playing-from-a-midi-controller)).
+  **pitch bend** bends ±2 semitones ([the manual](app/docs/MANUAL.md#playing-from-a-midi-controller)). From 0.5.0
+  **MIDI clock** sets the tempo the robot's SYNC follows on the Bestiary page.
 
 The [manual](app/docs/MANUAL.md) has the keys, buttons and knobs in full.
 
@@ -123,6 +125,23 @@ gestures). Words come from the Studio or are typed on the FM-1.
 
 ## To do
 
+- **MIDI CC, as FM-1 Chimera Vocal 1.2.0 has it:** when it is needed, replicate
+  [fm-1-chimera-vocal@482e18a](https://github.com/shan-sherif/fm-1-chimera-vocal/commit/482e18add3e94443bc18b3731ff6105518549543)
+  ("update midi CC"). It does three things, all in `app/app.c` unless named:
+  - **Every voice setting on its own CC**, in fours as the pages (CC 20-31: SING, SHAPE, MOUTH; CC 102-118: SOURCE,
+    PLAY, VOWEL, GENDER/AGE/BODY, TONGUE), any channel, 0-127 over the setting's range: `cc_val[]`/`cc_new[]` filled
+    in `midi_in` (audio interrupt), applied once a frame by `cc_knob()` + `cc_apply()` in the main loop. BODY (CC 114)
+    switches when the controller rests, as ALGORITHM; GENDER/AGE move BLENDED's blend.
+  - **CC 123 all notes off / CC 120 all sound off:** `midi_off_req` in `midi_in`, `midi_release()` + `midi_off_poll()`.
+  - **USB host on REC:** a MIDI controller plugged straight into the FM-1 through a powered hub (`usb_host = true` in
+    `app/fm1.toml`, `#define APP_USB_HOST_NAME` in `app/app.h`, `usb_host_toggle()` / `usb_host_poll()`, REC's light).
+  - Also: the manual's CC chart section, the README's MIDI bullets, the `midi` test (`app/tests/midi.txt`, added to
+    `.github/workflows/release.yml`), and `knobN` / `usbhon` in `app_expect`.
+
+  For FMB Vocal: every knob it names (`K_VIB` ... `K_TTY`) and `midi_held` exist here, and Bluetooth is off as there,
+  so it copies almost as is. In `midi_in`, keep 0.5.0's MIDI clock (`0xF8`) branch ahead of the new CC branches; skip
+  the CC chart (or give the creatures their own CCs) while the Bestiary is open, as its `body_cur == BODY_SEAL` checks
+  do for BODY and the blend; the CCs chosen leave CC 1 (the mod wheel) and the clock alone.
 - **A beatbox for the Bestiary:** the creatures' own drum sounds (a seal's chug, a cat's chirp...) on the SEQ step
   sequencer; for now SEQ in the Bestiary goes straight to MELODY.
 - **Your own beats and tunes from SEQ:** room to save four beatbox beats and four tunes of your own from SEQ (now the
@@ -132,9 +151,6 @@ gestures). Words come from the Studio or are typed on the FM-1.
   it 35 % faster (each outline segment's reciprocals once, the nearest chunks first), but every 2nd still peaks at 98 %
   of core 1 while it speaks (84 % while it sings), and the difference was hard to hear, in speech and in songs;
   skipping it while the tongue is still, or more of it in RAM, could make room.
-- **Korean and Russian lyrics:** CHIMERA's other front ends (`phonetics/korean.rs`, `russian.rs`: Hangul a block a
-  note with Korean sound rules; Russian). On the FM-1 they would come from the Studio (the device types A-Z), and each
-  needs a native speaker's check.
 - **IPA input:** speaking or singing exact phonemes rather than English spelling (CHIMERA's IPA mode), from the
   Studio; the device's editor types letters only.
 - **Readouts:** CHIMERA shows the airway's pressure and flow, the spectrum and the formants live; the debug page could
@@ -247,7 +263,7 @@ The simulator's tests (`app/tests/`): `silence`, `rest`, `words`, `pages`, `scre
 trumpet's lips, settings), `cat` (the cat: keys, meow, purr, hiss, its levels unclipped, settings), `robot` (the
 robot: the wobble's vowel, its calls under the limiter, settings), `squid` (Squidlad: its babble's rate, BABBLE 0
 steady, its calls under the limiter, settings), `melbeast` (MELODY's ALGORITHM from the bodies to the creatures and
-back), `sing` (the tunes: a slot sung to its end, the tune, tempo
+back), `singbeast` (SING's the same; the robot's SYNC on SING, MELODY and FREE), `sing` (the tunes: a slot sung to its end, the tune, tempo
 and key kept),
 `stress` (three minutes of random playing).
 

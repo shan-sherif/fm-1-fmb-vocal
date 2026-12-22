@@ -172,6 +172,7 @@ static void beast_start(int tune, float tempo, int shift);
 static void beast_tick(void);
 static void beast_release(void);
 static void beast_sound_turn(int32_t e);
+static float page_bpm(void);
 static void draw_beast_top(const char *status, int lit);
 static int mel_count(int m);
 static void beats_load(void);
@@ -660,6 +661,39 @@ static uint32_t midi_keys(int32_t octave)    /* the keys MIDI in's held notes fa
 }
 
 static volatile uint32_t midi_last, midi_last_port, midi_count;   /* the last message in (shown), and how many */
+/* MIDI clock in (0.5.0): its tempo, from the last 96 ticks (24 a beat: four beats), timed in audio blocks (5.8 ms,
+ * as midi_in reads the packets: ~0.3 % over four beats); from 24 ticks on. Gone after CLK_LOST blocks (~0.6 s) with
+ * no tick. Only the robot's SYNC uses it, on the Bestiary's page (no tempo of its own) */
+#define CLK_N 97
+#define CLK_LOST 100u
+static uint32_t clk_at[CLK_N];
+static uint8_t clk_n, clk_i;
+static volatile float clk_bpm;
+static volatile uint32_t clk_last;
+
+static void clk_tick(void)                   /* audio interrupt: a clock tick (F8), now */
+{
+    const uint32_t now = beat_blocks;
+    if (now - clk_last > CLK_LOST)            /* (after a gap: measured afresh) */
+        clk_n = 0;
+    clk_last = now;
+    clk_at[clk_i] = now;
+    clk_i = (uint8_t)((clk_i + 1) % CLK_N);
+    if (clk_n < CLK_N)
+        clk_n++;
+    if (clk_n >= 25) {
+        const uint32_t old = clk_at[(clk_i + CLK_N - clk_n) % CLK_N];
+        const float dt = (float)(now - old) * (float)APP_BLOCK / (float)VM_FS;
+        if (dt > 0)
+            clk_bpm = 60.0f * (float)(clk_n - 1) / 24.0f / dt;
+    }
+}
+
+static float midi_clock_bpm(void)            /* the clock's tempo (BPM), 0 when none comes in */
+{
+    return clk_n >= 25 && beat_blocks - clk_last <= CLK_LOST ? clk_bpm : 0.0f;
+}
+
 static void midi_in(void)                    /* audio interrupt: the packets that came in */
 {
     uint32_t pkt;
@@ -671,7 +705,9 @@ static void midi_in(void)                    /* audio interrupt: the packets tha
             midi_last_port = (uint32_t)port;
             midi_count++;
         }
-        if ((st & 0xF0u) == 0x90u && d2)
+        if (st == 0xF8u)                     /* the clock */
+            clk_tick();
+        else if ((st & 0xF0u) == 0x90u && d2)
             nq_push(d1, d2);
         else if ((st & 0xF0u) == 0x80u || (st & 0xF0u) == 0x90u)
             nq_push(d1, 0);
@@ -1767,39 +1803,6 @@ static void bumpy(const ch_v2 *p, int n, float amp, float bumps, float y_lo, int
     cv_line(px, py, fx, fy, c);
 }
 
-/* a cervical vertebra as a lateral X-ray shows it, from its box (the engine's: [0] top back, [1] bottom front): the
- * body with rounded corners and a slightly hollow front, the pedicles back to the arch, and the arch running back into
- * the spinous process, longer down the neck (k: 0 the lowest) */
-static void vertebra(const ch_v2 *v, int k, int nv, int32_t y0, uint16_t bone, uint16_t arch)
-{
-    static const float BODY[9][2] = {{.14f, 0}, {.86f, 0}, {1, .14f}, {.95f, .5f}, {1, .86f}, {.86f, 1}, {.14f, 1},
-                                     {0, .86f}, {0, .14f}};
-    static const float ARCH[6][2] = {{-.3f, .86f}, {-.6f, .92f}, {-1.3f, .5f}, {-1.36f, .3f}, {-.6f, .42f}, {-.3f, .48f}};
-    const float x0 = v[0].x, yb = v[1].y, w = v[1].x - v[0].x, h = v[0].y - v[1].y;
-    const float reach = 1.25f + 0.6f * (float)(nv - 1 - k) / (float)(nv > 1 ? nv - 1 : 1);   /* (C7's the longest) */
-    ch_v2 q[9];
-    int i;
-    for (i = 0; i < 9; i++) {
-        q[i].x = x0 + BODY[i][0] * w;
-        q[i].y = yb + BODY[i][1] * h;
-    }
-    poly_line(q, 9, 1, y0, bone);
-    for (i = 0; i < 6; i++) {
-        const float u = ARCH[i][0] < -.6f ? -.6f + (ARCH[i][0] + .6f) * reach : ARCH[i][0];
-        q[i].x = x0 + u * w;
-        q[i].y = yb + ARCH[i][1] * h;
-    }
-    poly_line(q, 6, 1, y0, arch);
-    q[0].x = x0;                              /* the pedicles: the body's back to the arch */
-    q[0].y = yb + .8f * h;
-    q[1].x = x0 - .3f * w;
-    q[1].y = yb + .84f * h;
-    poly_line(q, 2, 0, y0, arch);
-    q[0].y = yb + .5f * h;
-    q[1].y = yb + .48f * h;
-    poly_line(q, 2, 0, y0, arch);
-}
-
 /* the brain shows the two cores at work (stat_update: their average over the last half second, %): the second core's
  * load (the airway) its colour, cyan idle through green and yellow to red at 85 % (the room the voice needs), its
  * outline as bright as the head's other lines; the first core's (the control) its fill, the busier the more opaque */
@@ -2552,7 +2555,7 @@ static const int8_t CRE_PAGE[NCRE][2][4] = {
     {{CH_SEAL_PULSE_RATE, CH_SEAL_PULSE, CH_SEAL_DUTY, CH_SEAL_BRIGHT}, {CH_SEAL_ROUGH, CH_SEAL_PRESSURE, CH_SEAL_MOUTH, -1}},
     {{CH_GATOR_CHAOS, CH_GATOR_PRESSURE, CH_GATOR_HISS, -1}, {CH_GATOR_MOUTH, CH_GATOR_NOSTRILS, -1, -1}},
     {{CH_ELE_MODE, CH_ELE_LIP_PITCH, CH_ELE_PRESSURE, CH_ELE_CHAOS}, {CH_ELE_TRUNK, -1, -1, -1}},
-    {{ROB_WOBBLE, ROB_DEPTH, ROB_GRIT, ROB_BUZZ}, {ROB_MOUTH, ROB_PRESSURE, -1, -1}},
+    {{ROB_WOBBLE, ROB_DEPTH, ROB_GRIT, ROB_BUZZ}, {ROB_MOUTH, ROB_PRESSURE, ROB_SYNC, -1}},
     {{SQ_RATE, SQ_HOP, SQ_SQUISH, SQ_MOUTH}, {SQ_BABBLE, SQ_PRESSURE, -1, -1}}};
 static const char *const CRE_PAGE_NAME[NCRE][2] = {{"VOICE", "PURR"}, {"SYRINX", "THROAT"}, {"PULSE", "VOICE"},
                                                    {"ROAR", "AIRWAY"}, {"VOICE", "AIRWAY"}, {"WOBBLE", "TUBE"},
@@ -2628,6 +2631,12 @@ static void cm_send(int call, float pitch)
         m.perf[i] = cre.set[cre.which][i];
     if (n_skeys)
         m.perf[cre_pitch(CRE)] = ch_ckey_hz(&CRE->p[cre_pitch(CRE)], (float)skeys[n_skeys - 1]);   /* (its pitch setting) */
+    if (cre.which == CRE_ROBOT) {             /* (0.5.0) the robot's wobble in time with SING's or MELODY's tempo */
+        const int sy = (int)(m.perf[ROB_SYNC] + 0.5f);
+        const float bpm = page_bpm();
+        if (sy > 0 && sy < ROB_NSYNC && bpm > 0)
+            m.perf[ROB_WOBBLE] = fm_clampf(bpm / 60.0f * ROB_SYNC_BEAT[sy], ROB_P[ROB_WOBBLE].min, ROB_P[ROB_WOBBLE].max);
+    }
     m.gate = n_skeys ? 1.0f : 0.0f;
     m.call = cm_out.call;
     m.call_seq = cm_out.call_seq;
@@ -2732,7 +2741,10 @@ static void seal_knob(int k, int32_t e)       /* K1..K4: the page's settings (lo
         return;
     p = &CRE->p[id];
     v = cre.set[cre.which][id];
-    v = p->log ? v * fm_exp2f((float)e / 12.0f) : v + (float)e * (p->max - p->min) / 50.0f;
+    if (p->unit[0] == 'S' && p->unit[1] == 'Y')   /* (SYNC: a choice a detent) */
+        v = (float)clamp((int)(v + 0.5f) + (int)e, (int)p->min, (int)p->max);
+    else
+        v = p->log ? v * fm_exp2f((float)e / 12.0f) : v + (float)e * (p->max - p->min) / 50.0f;
     cre.set[cre.which][id] = fm_clampf(v, p->min, p->max);
     set_dirty = 1;
     cm_send(-2, 0.0f);
@@ -2743,6 +2755,10 @@ static void seal_text(int id, char *b)        /* a setting as the screen shows i
     const ch_cparam_t *p = &CRE->p[id];
     const float v = cre.set[cre.which][id];
     b[0] = 0;
+    if (p->unit[0] == 'S' && p->unit[1] == 'Y') {   /* the robot's SYNC: its name */
+        text_cat(b, ROB_SYNC_NAME[clamp((int)(v + 0.5f), 0, ROB_NSYNC - 1)]);
+        return;
+    }
     if (p->unit[0] == 'S' && p->unit[1] == 'T') {   /* semitones, signed */
         if (v > 0.05f)
             text_cat(b, "+");
@@ -3010,6 +3026,67 @@ static void song_close(void)
     sg.mel = sg.edit = 0;
 }
 
+/* SING's and MELODY's ALGORITHM (MELODY 0.4.0, SING 0.5.0): one list, the voice's bodies then the Bestiary's creatures
+ * (MALE, FEMALE, CHILD, BLENDED, then the creatures in CRE_ORDER: the robot, Squidlad, the cat ... the elephant), so
+ * the tune or the melody is sung or played without leaving the page. A creature plays it in its own voice (K4 SOUND:
+ * HELD, the robot's wub, at first), no word slot. Up past BLENDED: the first creature; down past it: BLENDED again
+ * (the list's last body, so the way back is the way up); the last creature the list's end */
+static const char *page_name(void) { return sg.mel ? "MELODY" : "SING"; }
+
+static void page_to_beast(int pos)             /* the voice's page: the creature at `pos` in CRE_ORDER plays it */
+{
+    song_stop();
+    body_pending = -1;
+    kv[K_BODY] = (float)BODY_BLENDED;
+    cre.which = CRE_ORDER[clamp(pos, 0, NCRE - 1)];
+    body_cur = BODY_SEAL;
+    seal_mode_changed();
+    body_req = BODY_SEAL;
+    sg.beast = 1;
+    set_dirty = 1;
+    app_say(page_name(), CRE->name);
+}
+
+static void page_to_voice(void)                /* a creature's page: the voice sings it again, BLENDED */
+{
+    char t[24];
+    song_stop();
+    kv[K_BODY] = (float)BODY_BLENDED;
+    body_cur = 0xFFu;                         /* (so body_apply switches) */
+    body_apply();
+    sg.beast = 0;
+    set_dirty = 1;
+    body_label(kv[K_GENDER], kv[K_AGE], t);
+    app_say(page_name(), t);
+}
+
+static void robot_retime(void)                /* the robot on SING or MELODY: its wobble at the page's tempo now (TEMPO,
+                                              * the tune or the melody changed), not from its next note */
+{
+    if (sg.beast && cre.which == CRE_ROBOT)
+        cm_send(-2, 0.0f);
+}
+
+static void page_algo(int32_t e)               /* ALGORITHM turned on SING or MELODY */
+{
+    if (sg.beast) {                           /* a creature: the next; down past the first, the voice */
+        const int at = cre_pos(cre.which), to = clamp(at + (int)e, -1, NCRE - 1);
+        song_stop();
+        if (to < 0)
+            page_to_voice();
+        else if (to != at) {
+            creature_pick(to - at);
+            app_say(page_name(), CRE->name);
+        }
+    } else {                                  /* the body; up past BLENDED, the creatures */
+        const int at = body_pending >= 0 ? body_pending : (int)(kv[K_BODY] + 0.5f);
+        if (at + (int)e > BODY_BLENDED)
+            page_to_beast(at + (int)e - BODY_BLENDED - 1);
+        else
+            knob_turn(K_BODY, e);
+    }
+}
+
 static void sg_input(uint32_t keys, uint32_t btn, uint32_t now)
 {
     uint32_t k;
@@ -3063,18 +3140,19 @@ static void sg_input(uint32_t keys, uint32_t btn, uint32_t now)
             sng.tune = (uint8_t)i;
             sg.dirty = 1;
             song_say("TUNE");
+            robot_retime();
         } else if (k == EN_K1) {              /* tempo, x0.5 .. x1.5 */
             sng.tempo = (uint8_t)clamp(sng.tempo + 5 * e, 50, 150);
             sg.dirty = 1;
+            robot_retime();
         } else if (k == EN_K2) {              /* key, -12 .. +12 semitones */
             sng.key = (int8_t)clamp(sng.key + e, -12, 12);
             sg.dirty = 1;
         } else if (sg.beast && k == EN_K3) {  /* (the Bestiary: no vibrato) */
         } else if (sg.beast && k == EN_K4) {  /* the Bestiary: how the creature plays a note */
             beast_sound_turn(e);
-        } else if (sg.beast && k == EN_ALGO) {   /* the Bestiary: another creature */
-            song_stop();
-            creature_pick(e);
+        } else if (k == EN_ALGO) {            /* the body, or a creature (page_algo) */
+            page_algo(e);
         } else if (k == EN_K3) {              /* vibrato, 0 .. 100 cents */
             sng.vibrato = (uint8_t)clamp(sng.vibrato + 5 * e, 0, 100);
             sg.dirty = 1;
@@ -3087,8 +3165,6 @@ static void sg_input(uint32_t keys, uint32_t btn, uint32_t now)
             }
             words_select(i);
             set_dirty = 1;
-        } else if (k == EN_ALGO) {            /* the body, as everywhere */
-            knob_turn(K_BODY, e);
         }
     }
     body_settle(now);
@@ -3127,6 +3203,17 @@ static struct {
     uint8_t slot, rsv[3];
 } mel;
 #define MEL (mel.m[mel.slot])
+
+/* the tempo the robot's SYNC follows (BPM; 0: none): on SING and MELODY the page's, the tempo its notes play at
+ * (MELODY's own; SING's tune's or melody's at its TEMPO); on the Bestiary's page, MIDI clock's when it comes in */
+static float page_bpm(void)
+{
+    if (!sg.on)
+        return midi_clock_bpm();
+    if (sg.mel)
+        return (float)MEL.bpm;
+    return (sng.tune < CH_NTUNES ? CH_TUNES[sng.tune].bpm : (float)mel.m[sng.tune - CH_NTUNES].bpm) * (float)sng.tempo / 100.0f;
+}
 
 static void mel_factory(int i)
 {
@@ -3322,38 +3409,6 @@ static void mel_set(uint8_t v)                /* the step at the cursor written,
     sg.dirty = 1;
 }
 
-/* MELODY's ALGORITHM (0.4.0): one list, the voice's bodies then the Bestiary's creatures (MALE, FEMALE, CHILD,
- * BLENDED, then the creatures in CRE_ORDER: the robot, Squidlad, the cat ... the elephant), so the melody is sung or
- * played without leaving the page. A creature plays it in its own voice (K4 SOUND: HELD, the robot's wub, at first), no
- * word slot. Up past BLENDED: the first creature; down past it: BLENDED again (the list's last body, so the way back is
- * the way up) */
-static void mel_to_beast(int pos)              /* the voice's MELODY: the creature at `pos` in CRE_ORDER plays it */
-{
-    song_stop();
-    body_pending = -1;
-    kv[K_BODY] = (float)BODY_BLENDED;
-    cre.which = CRE_ORDER[clamp(pos, 0, NCRE - 1)];
-    body_cur = BODY_SEAL;
-    seal_mode_changed();
-    body_req = BODY_SEAL;
-    sg.beast = 1;
-    set_dirty = 1;
-    app_say("MELODY", CRE->name);
-}
-
-static void mel_to_voice(void)                 /* a creature's MELODY: the voice sings it again, BLENDED */
-{
-    char t[24];
-    song_stop();
-    kv[K_BODY] = (float)BODY_BLENDED;
-    body_cur = 0xFFu;                         /* (so body_apply switches) */
-    body_apply();
-    sg.beast = 0;
-    set_dirty = 1;
-    body_label(kv[K_GENDER], kv[K_AGE], t);
-    app_say("MELODY", t);
-}
-
 static void mel_input(uint32_t keys, uint32_t btn, uint32_t now)
 {
     uint32_t k;
@@ -3434,9 +3489,11 @@ static void mel_input(uint32_t keys, uint32_t btn, uint32_t now)
             mel.slot = (uint8_t)(((mel.slot + e) % NMELODIES + NMELODIES) % NMELODIES);
             sg.dirty = 1;
             mel_say("MELODY");
+            robot_retime();
         } else if (k == EN_K1) {              /* tempo, 40 .. 200 BPM */
             MEL.bpm = (uint8_t)clamp(MEL.bpm + e, 40, 200);
             sg.dirty = 1;
+            robot_retime();
         } else if (k == EN_K2) {              /* key, -12 .. +12 semitones */
             MEL.key = (int8_t)clamp(MEL.key + e, -12, 12);
             sg.dirty = 1;
@@ -3444,16 +3501,8 @@ static void mel_input(uint32_t keys, uint32_t btn, uint32_t now)
             sg.cur = (uint8_t)(((sg.cur + e) % MEL_STEPS + MEL_STEPS) % MEL_STEPS);
         } else if (sg.beast && k == EN_K4) {  /* the Bestiary: how the creature plays a note */
             beast_sound_turn(e);
-        } else if (sg.beast && k == EN_ALGO) {   /* a creature: the next in CRE_ORDER; down past the first, the voice;
-                                              * the last the list's end */
-            const int at = cre_pos(cre.which), to = clamp(at + (int)e, -1, NCRE - 1);
-            song_stop();
-            if (to < 0)
-                mel_to_voice();
-            else if (to != at) {
-                creature_pick(to - at);
-                app_say("MELODY", CRE->name);
-            }
+        } else if (k == EN_ALGO) {            /* the body, or a creature (page_algo) */
+            page_algo(e);
         } else if (k == EN_K4) {              /* the word slot */
             int i = set.slot, step = e > 0 ? 1 : -1, tries;
             for (tries = 0; tries < 8; tries++) {
@@ -3463,12 +3512,6 @@ static void mel_input(uint32_t keys, uint32_t btn, uint32_t now)
             }
             words_select(i);
             set_dirty = 1;
-        } else if (k == EN_ALGO) {            /* the body; up past BLENDED, the creatures */
-            const int at = body_pending >= 0 ? body_pending : (int)(kv[K_BODY] + 0.5f);
-            if (at + (int)e > BODY_BLENDED)
-                mel_to_beast(at + (int)e - BODY_BLENDED - 1);
-            else
-                knob_turn(K_BODY, e);
         }
     }
     body_settle(now);
@@ -5019,7 +5062,15 @@ static void draw_seal(void)
             int_text((int32_t)(hz + 0.5f), t);
             x = cv_text(8, 6, &FONT_L, t, n_skeys || cvoice.call >= 0 ? T_TEXT : T_HI);
             cv_text(x + 6, 20, &FONT_XS, "HZ", T_MID);
-            cv_text(8, 46, &FONT_XS, n_skeys ? "KEYS: PITCH" : "PLAY A KEY", T_DIM);
+            if (cre.which == CRE_ROBOT && midi_clock_bpm() > 0 && cre.set[CRE_ROBOT][ROB_SYNC] > 0.5f) {   /* (0.5.0)
+                                              * the wobble in time with MIDI clock */
+                int_text((int32_t)(midi_clock_bpm() + 0.5f), t);
+                x = cv_text(8, 46, &FONT_XS, "CLOCK", T_MID);
+                x = cv_text(x + 6, 46, &FONT_XS, t, T_TEXT);
+                x = cv_text(x + 4, 46, &FONT_XS, "BPM", T_MID);
+                cv_text(x + 6, 46, &FONT_XS, ROB_SYNC_NAME[clamp((int)(cre.set[CRE_ROBOT][ROB_SYNC] + 0.5f), 0, ROB_NSYNC - 1)], T_TEXT);
+            } else
+                cv_text(8, 46, &FONT_XS, n_skeys ? "KEYS: PITCH" : "PLAY A KEY", T_DIM);
             draw_airway(0);
         } else {
             const int c = playing ? seal_playing : pick;
@@ -5227,7 +5278,11 @@ static void draw_beast_top(const char *status, int lit)
     cv_begin(240, BT_HEAD_H - 76, C_BLACK);
     x = cv_text(8, 6, &FONT_XS, d->name, T_HI);
     x = cv_text(x + 10, 6, &FONT_XS, "SOUND", T_MID);
-    cv_text(x + 6, 6, &FONT_XS, beast_sound_name(), T_K4);
+    x = cv_text(x + 6, 6, &FONT_XS, beast_sound_name(), T_K4);
+    if (cre.which == CRE_ROBOT) {             /* (0.5.0) its wobble's SYNC: in time with the page */
+        x = cv_text(x + 10, 6, &FONT_XS, "SYNC", T_MID);
+        cv_text(x + 6, 6, &FONT_XS, ROB_SYNC_NAME[clamp((int)(cre.set[CRE_ROBOT][ROB_SYNC] + 0.5f), 0, ROB_NSYNC - 1)], T_TEXT);
+    }
     cv_text(8, 22, &FONT_XS, cre.sound[cre.which] ? "A CALL ON EACH NOTE" : "ITS VOICE HELD FOR EACH NOTE", T_DIM);
     cv_blit(0, HOME_TOP + 76);
 }
@@ -5466,6 +5521,17 @@ void app_frame(void)
     if (midi_count != last_midi) {
         last_midi = midi_count;
         ui.redraw = 1;
+    }
+    {                                         /* (0.5.0) MIDI clock: its tempo moved a BPM, came or went */
+        static int32_t clk_shown = -1;
+        const int32_t b = (int32_t)(midi_clock_bpm() + 0.5f);
+        if (b != clk_shown) {
+            clk_shown = b;
+            if (body_cur == BODY_SEAL && cre.which == CRE_ROBOT && !sg.on) {
+                cm_send(-2, 0.0f);
+                ui.redraw = 1;
+            }
+        }
     }
     if (stat_update()) {
         static uint8_t drawn2 = 255, drawn1 = 255;   /* (the loads the brain was drawn with, in 5 % steps) */
@@ -5709,6 +5775,13 @@ int app_expect(const char *what, int *got)
         *got = squid.vowel;
     else if (!strcmp(what, "squidhop"))
         *got = (int)(squid.hop_now * 10.0f + (squid.hop_now < 0 ? -0.5f : 0.5f));
+    else if (!strcmp(what, "clockbpm"))      /* MIDI clock's tempo, tenths of a BPM (0: none) */
+        *got = (int)(midi_clock_bpm() * 10.0f + 0.5f);
+    else if (!strcmp(what, "robotrate"))     /* the robot's wobble as the audio has it now (tenths of Hz: SYNC's, or
+                                              * WOBBLE's); its SYNC setting */
+        *got = (int)(cvoice.value[ROB_WOBBLE] * 10.0f + 0.5f);
+    else if (!strcmp(what, "robotsync"))
+        *got = (int)(cre.set[CRE_ROBOT][ROB_SYNC] + 0.5f);
     else if (!strcmp(what, "robotwobble"))   /* the robot's WOBBLE setting, tenths of Hz */
         *got = (int)(cre.set[CRE_ROBOT][ROB_WOBBLE] * 10.0f + 0.5f);
     else if (!strcmp(what, "robotopen"))     /* the robot's vowel now, % ("oo" 0 .. "aa" 100: the wobble) */

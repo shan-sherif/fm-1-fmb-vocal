@@ -126,6 +126,24 @@ figure.shot img { box-shadow: 0 0 0 1px var(--rule); }
 """
 
 
+# the front page's banner (app/site/img/banner.png, tools/readme_banner.py: the README's), under its title, the page's
+# width. Added here: fm1-base's Markdown makes every image a 300 px screen shot with a caption, and escapes HTML
+BANNER = ('<img class="banner" src="img/banner.png" alt="FMB Vocal for the FM-1: three of its screens, the robot in '
+          'the Bestiary, the beatbox\'s sequencer and the voice singing words">')
+BANNER_CSS = ".banner { display: block; width: 100%; height: auto; margin: 0 0 1.4rem; border-radius: 4px; }\n"
+
+
+def add_banner(path):
+    html = path.read_text(encoding="utf-8")
+    if 'class="banner"' in html or not (ROOT / "app" / "site" / "img" / "banner.png").exists():
+        return
+    m = re.search(r"<h1>.*?</h1>", html, re.S)
+    if not m:
+        raise SystemExit(f"{path}: no <h1> to put the banner under (fm1-base's site changed?)")
+    html = html[:m.end()] + "\n" + BANNER + html[m.end():]
+    path.write_text(html.replace("</style>", BANNER_CSS + "</style>", 1), encoding="utf-8")
+
+
 def theme_doc(path, up):
     """a page of fm1-base's site sheet in FMB Vocal's theme; its navigation without the emulator (not built here) and
     with the Studio (`up`: the path back to the site's root from this page)"""
@@ -370,6 +388,7 @@ def main(version, out):
             add_counter(out / page)
             rename(out / page)
     theme_doc(out / "index.html", "")
+    add_banner(out / "index.html")
     theme_doc(out / "manual" / "index.html", "../")
     print(f"site: {out} (credit added{'; no emulator: Emscripten not set up' if made_emu else ''})")
     (out / ".nojekyll").touch()                   # (GitHub Pages serves it as it is: no Jekyll)

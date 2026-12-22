@@ -18,7 +18,7 @@
 #define FMB_ROBOT_H
 #include "ch_creature.h"
 
-enum { ROB_PITCH, ROB_WOBBLE, ROB_DEPTH, ROB_GRIT, ROB_BUZZ, ROB_MOUTH, ROB_PRESSURE, ROB_NP };
+enum { ROB_PITCH, ROB_WOBBLE, ROB_DEPTH, ROB_GRIT, ROB_BUZZ, ROB_MOUTH, ROB_PRESSURE, ROB_SYNC, ROB_NP };
 
 #define ROB_LEN 16.0f                         /* its tube (cm): the waveguide's sections */
 #define ROB_PH_LEN 8.0f
@@ -37,7 +37,13 @@ static const ch_cparam_t ROB_P[ROB_NP] = {
     {"BUZZ", 0.0f, 1.0f, 0.7f, 0.05f, 0, 0, ""},
     {"MOUTH", 0.0f, 1.0f, 0.45f, 0.03f, 0, 0, ""},
     {"BREATH", 4.0f, 30.0f, 14.0f, 0.015f, 0, 0, "CMH2O"},
+    {"SYNC", 0.0f, 8.0f, 4.0f, 0.001f, 0, 0, "SYNC"},   /* (0.5.0) the wobble in time: ROB_SYNC_NAME's, 1/8 first */
 };
+/* SYNC (0.5.0): on SING and MELODY, the wobble locked to the page's tempo, so many cycles a beat (a quarter note);
+ * FREE (and on the Bestiary's page, which has no tempo): WOBBLE's own rate. 0.4.0's saves had 0 here: FREE */
+#define ROB_NSYNC 9
+static const char *const ROB_SYNC_NAME[ROB_NSYNC] = {"FREE", "1/2", "1/4", "1/4T", "1/8", "1/8T", "1/16", "1/16T", "1/32"};
+static const float ROB_SYNC_BEAT[ROB_NSYNC] = {0, 0.5f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 6.0f, 8.0f};
 #define G CH_CK_GATE
 static const ch_ckey_t ROB_WUB[] = {          /* the knobs' wobble, held two seconds */
     {0.0f, CH_CURVE_LIN, 2, {G, ROB_PITCH}, {1, 110.0f}},
